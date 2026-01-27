@@ -76,7 +76,15 @@ io.on('connection', (socket) => {
     let currentFile = null;
     let fileBytesRead = 0;
 
-    socket.on('start-tail', (fileName) => {
+    socket.on('start-tail', (data) => {
+        let fileName = data;
+        let lines = 0;
+
+        if (typeof data === 'object') {
+            fileName = data.fileName;
+            lines = data.lines || 0;
+        }
+
         if (watcher) {
             watcher.close();
         }
@@ -90,7 +98,55 @@ io.on('connection', (socket) => {
         }
 
         const stats = fs.statSync(filePath);
-        fileBytesRead = stats.size;
+        let startPosition = stats.size;
+
+        if (lines === -1) {
+            startPosition = 0;
+        } else if (lines > 0) {
+            // Read backwards to find start position
+            const bufferSize = 1024;
+            let position = stats.size;
+            let linesFound = 0;
+            const fd = fs.openSync(filePath, 'r');
+
+            while (position > 0 && linesFound < lines) {
+                const readSize = Math.min(position, bufferSize);
+                position -= readSize;
+                const buffer = Buffer.alloc(readSize);
+                fs.readSync(fd, buffer, 0, readSize, position);
+
+                // Count newlines in this chunk
+                // We iterate backwards through the buffer
+                for (let i = buffer.length - 1; i >= 0; i--) {
+                    if (buffer[i] === 10) { // \n
+                        linesFound++;
+                        if (linesFound === lines + 1) { // +1 because we want to include the line content, so we start *after* the (N+1)th newline from end
+                            startPosition = position + i + 1;
+                            break;
+                        }
+                    }
+                }
+
+                if (position === 0 && linesFound <= lines) {
+                    startPosition = 0; // Reached start of file
+                }
+            }
+            fs.closeSync(fd);
+        }
+
+        fileBytesRead = stats.size; // Initialize to current size for watching new changes
+
+        // If we need to send initial content
+        if (startPosition < stats.size) {
+            const stream = fs.createReadStream(filePath, {
+                start: startPosition,
+                end: stats.size
+            });
+
+            stream.on('data', (chunk) => {
+                socket.emit('file-change', chunk.toString());
+            });
+        }
 
         watcher = chokidar.watch(filePath, { usePolling: true, interval: 100 });
 

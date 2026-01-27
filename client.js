@@ -6,6 +6,7 @@ const { program } = require('commander');
 
 program
     .option('-h, --host <url>', 'Server URL', 'http://localhost:30000')
+    .option('-n, --lines <n>', 'Number of lines to tail from end (default: 0). Use -1 for all lines.', '0')
     .parse(process.argv);
 
 const options = program.opts();
@@ -39,7 +40,8 @@ socket.on('connect', () => {
             console.log(`Tailing ${answers.file}...`);
             console.log('-----------------------------------');
 
-            socket.emit('start-tail', answers.file);
+            const linesToFetch = parseInt(options.lines);
+            socket.emit('start-tail', { fileName: answers.file, lines: linesToFetch });
 
             socket.on('file-change', (data) => {
                 process.stdout.write(data);
